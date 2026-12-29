@@ -24,6 +24,9 @@ public class MainActivity extends Activity {
     private BluetoothDevice host;
     private boolean registered;
     private TextView status;
+    private int modifier;
+    private Button shift;
+    private Button ctrl;
 
     private static final byte[] DESCRIPTOR = {
         0x05,0x01, 0x09,0x06, (byte)0xA1,0x01, (byte)0x85,0x01,
@@ -39,13 +42,50 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+
         status = new TextView(this);
         status.setText("준비 중");
         root.addView(status);
-        addButton(root, "1. 태블릿에서 내 폰 찾게 하기", () ->
+
+        LinearLayout r = row(root);
+        key(r, "태블릿에서 찾게 하기", 1, () ->
             startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)));
-        addButton(root, "2. 페어링된 태블릿 연결", this::pickDevice);
-        addButton(root, "a", () -> tap((byte)0x04));
+        key(r, "태블릿 연결", 1, this::pickDevice);
+
+        r = row(root);
+        code(r, "Esc", 0x29, 1);
+        String digits = "1234567890";
+        for (int i = 0; i < 10; i++) code(r, digits.substring(i, i + 1), 0x1E + i, 1);
+        code(r, "-", 0x2D, 1);
+        code(r, "=", 0x2E, 1);
+        code(r, "⌫", 0x2A, 2);
+
+        r = row(root);
+        code(r, "Tab", 0x2B, 1);
+        letters(r, "qwertyuiop", "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ");
+
+        r = row(root);
+        letters(r, "asdfghjkl", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ");
+        code(r, ";", 0x33, 1);
+        code(r, "'", 0x34, 1);
+        code(r, "Enter", 0x28, 2);
+
+        r = row(root);
+        shift = key(r, "Shift", 2, () -> toggle(0x02));
+        letters(r, "zxcvbnm", "ㅋㅌㅊㅍㅠㅜㅡ");
+        code(r, ",", 0x36, 1);
+        code(r, ".", 0x37, 1);
+        code(r, "/", 0x38, 1);
+        code(r, "↑", 0x52, 1);
+
+        r = row(root);
+        ctrl = key(r, "Ctrl", 1.5f, () -> toggle(0x01));
+        key(r, "한/영", 1.5f, () -> send(0x02, 0x2C));
+        code(r, "Space", 0x2C, 6);
+        code(r, "←", 0x50, 1);
+        code(r, "↓", 0x51, 1);
+        code(r, "→", 0x4F, 1);
+
         setContentView(root);
 
         adapter = getSystemService(BluetoothManager.class).getAdapter();
@@ -59,15 +99,61 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void addButton(LinearLayout root, String text, Runnable action) {
+    private LinearLayout row(LinearLayout root) {
+        LinearLayout r = new LinearLayout(this);
+        root.addView(r, new LinearLayout.LayoutParams(-1, 0, 1));
+        return r;
+    }
+
+    private Button key(LinearLayout row, String text, float weight, Runnable action) {
         Button button = new Button(this);
         button.setText(text);
         button.setAllCaps(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setPadding(0, 0, 0, 0);
         button.setOnClickListener(v -> {
             try { action.run(); }
             catch (SecurityException e) { status.setText("블루투스 권한을 허용해 주세요"); }
         });
-        root.addView(button);
+        row.addView(button, new LinearLayout.LayoutParams(0, -1, weight));
+        return button;
+    }
+
+    private void code(LinearLayout row, String text, int usage, float weight) {
+        key(row, text, weight, () -> {
+            send(modifier, usage);
+            modifier = 0;
+            showModifier();
+        });
+    }
+
+    private void letters(LinearLayout row, String english, String korean) {
+        for (int i = 0; i < english.length(); i++) {
+            char c = english.charAt(i);
+            code(row, c + " " + korean.charAt(i), 0x04 + c - 'a', 1);
+        }
+    }
+
+    private void toggle(int bit) {
+        modifier ^= bit;
+        showModifier();
+    }
+
+    private void showModifier() {
+        shift.setText((modifier & 0x02) != 0 ? "● Shift" : "Shift");
+        ctrl.setText((modifier & 0x01) != 0 ? "● Ctrl" : "Ctrl");
+    }
+
+    private void send(int mod, int usage) {
+        if (hid == null || host == null) {
+            status.setText("먼저 태블릿을 연결하세요");
+            return;
+        }
+        hid.sendReport(host, 1, new byte[]{(byte)mod, 0, (byte)usage, 0, 0, 0, 0, 0});
+        hid.sendReport(host, 1, new byte[8]);
     }
 
     @Override
@@ -124,14 +210,5 @@ public class MainActivity extends Activity {
         for (int i = 0; i < names.length; i++) names[i] = devices.get(i).getName();
         new AlertDialog.Builder(this).setTitle("태블릿 선택")
             .setItems(names, (dialog, i) -> hid.connect(devices.get(i))).show();
-    }
-
-    private void tap(byte key) {
-        if (hid == null || host == null) {
-            status.setText("먼저 태블릿을 연결하세요");
-            return;
-        }
-        hid.sendReport(host, 1, new byte[]{0, 0, key, 0, 0, 0, 0, 0});
-        hid.sendReport(host, 1, new byte[8]);
     }
 }
